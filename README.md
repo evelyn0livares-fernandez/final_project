@@ -5,7 +5,7 @@ Final project for EN.540.635 Software Carpentry (Fall 2026).
 The project has two parts:
 
 1. **Sequence Designer (GUI).** Type a DNA sequence and see the nanopore current levels it is expected to produce,
-   using a 9-mer table for R10.4.1 chemistry (`9mer_levels_v1.txt`, reported in normalized units).
+   using a 9-mer table for ONT's R10.4.1 model (`9mer_levels_v1.txt`, reported in normalized units).
 2. **Simulator and classifiers.** Generate synthetic nanopore reads from known sequences, then test how well
    template matching (using a dynamic time warping algorithm) and a 1D CNN on raw traces can tell the sequences apart.
 
@@ -33,17 +33,13 @@ python gui_ctk.py
 Features: user-defined DNA sequence converted to expected nanopore levels, a spline through the levels, a phase shift slider,
 5'→3' / 3'→5' direction toggle, current level rescaling, GC content, supports upload of a different k-mer table, and allows export.
 
-**Compare a base change.** Click any level in the plot. Each level represents one 9-mer sequence. The
-column to the right of the plot offers the other three bases for the *first* base of that 9-mer.
-The three alternative traces are laid over the original in different colors. Pick a base to
-bold that trace and compare to the original. Click the same base again to
-see all three, or press Close, click another level, or press Plot to clear. Changing one base changes
-up to 9 levels.
+**Compare a base change.** Each level represents one 9-mer sequence. Click any level in the plot to
+see how the trace may change when the first nucleotide in the 9-mer is changed. 
 
-The app is inspired by a MATLAB GUI used in the Biophysics Nanopore Laboratory at the
+Please note that the app is inspired by a MATLAB app used in the Biophysics Nanopore Laboratory at the
 University of Washington. This version is a Python implementation created for this course.
 
-The same mapping is available without a GUI:
+The same mapping is available independent of the GUI:
 
 ```
 python sequence_to_current.py --help
@@ -53,12 +49,12 @@ python sequence_to_current.py --help
 
 ### Pipeline
 
-1. Pick class sequences (random, or `--similar N` to make classes that differ by only N bases).
-2. Look up expected levels with a sliding 9-mer window.
+1. Generate sequences and label them with a class number (random, or `--similar N` to make classes that differ by only N bases).
+2. Look up expected levels for each sequence with a sliding 9-mer window.
 3. Simulate the read: each level is held for a dwell time (geometric, mean 10 samples, max 60), with 0 to 3
    transition points, and Gaussian noise.
 4. Z-score each read and resample it to a fixed length (256 points) so a CNN can read it.
-5. Split 70/15/15 into train/validation/test, stratified by class.
+5. Split train/validation/test as 70/15/15, stratified by class.
 
 Noise varies. Each 9-mer has its own noise sd (the median over all 9-mers is 0.25), and each read is scaled
 by a random noise factor, so some reads are noisier than others.
@@ -67,7 +63,7 @@ by a random noise factor, so some reads are noisier than others.
 
 The main experiment is **barcode mode**: each read is a random sequence with a barcode (corresponding to a class)
 inserted at a random position, so the model must find the barcode and use it for classification. Without
-`--barcode-length`, the full sequence becomes the class/barcode.
+`--barcode-length`, the full sequence becomes the barcode.
 
 ```
 # barcode task: 30-base barcodes hidden in 60-base reads
@@ -95,23 +91,24 @@ python sweep.py --conditions barcode30 --length-sweep 30 60 90 120 --seeds 0 1 2
 The full sweeps take a while (the experiments in the Results section took >30min), so
 the results are included below in this README.
 
-Datasets are plain text: `--out data/bc30.csv` creates `data/bc30.csv` (one row per read: read number, class
-label, train/val/test split, split order, raw read length, barcode start, then the 256-point signal `x0` to
-`x255`) and `data/bc30.json` (the class sequences, k, and every simulation setting). The data folder is created for 
-organizational purposes. 
+Datasets are written as plain text: `--out data/bc30.csv` creates `data/bc30.csv` (one row per synthetic trace: 
+read number, class label, train/val/test split, split order, raw read length, barcode start, 
+then the 256-point signal `x0` to
+`x255`) and `data/bc30.json` (the class sequences, k, and every simulation setting). A data folder is also created 
+to keep the data together. 
 
 Defaults: 5 classes, 60-base sequences, 200 reads per class. Run any script with `--help` for all options.
 `--pool max` uses global max pooling, so the network does not keep information about the barcode's location, 
 rather it only cares for the barcode's presence or not.
-The `barcode30_flatten` sweep condition is the control for this: the same barcode data, but the plain-sequence CNN
-(flatten head, 3 blocks). It only assesses the CNN model.
+The `barcode30_flatten` sweep condition is the alternative to the pool max; it uses the same barcode data, 
+but the plain-sequence CNN (flatten head, 3 blocks) is trained and evaluated instead.
 
 **Length sweep.** `--length-sweep 30 60 90 120` repeats one condition (`--length-condition`, with a default of 
 a barcode length of 30 nucleotides `barcode30`) at several read lengths. For a barcode condition, the barcode 
-keeps its size and only the random flanks
-grow (a 30-base read represents the barcode alone, so it has no flanks). For `--length-condition plain` the whole
+keeps its size and only the random flanks grow. For `--length-condition plain` the whole
 sequence is the class and gets longer. Every read is still resampled to 256 points, so a longer read means fewer
-points per base, which is a confounding variable. The 60-base row repeats the main `barcode30` condition with the same seeds.
+points per base, which is a confounding variable. The 60-base row repeats the main `barcode30` condition 
+with the same seeds.
 
 ### Classifiers
 
@@ -130,12 +127,13 @@ validation weights. The test split is used once, at the end.
 
 ## Results (simulated data)
 
-In the following sub sections, the results are presented in table and graph format. 
+In the following sub sections, the simulation results are presented in table and graph format. 
 Each row in the following tables is the mean ± standard deviation of test accuracy over 5 seeds (a seed changes the class
-sequences, the simulated reads, the split and the network's start).
+sequences, the simulated reads, the split and the network's initial weights).
 
-The commands to replicate the results are in the Commands section above (although not recommended as it is a lengthy process). 
-Full per-run results are written to `results.csv` and the table to `results.md`.
+The commands to replicate the results are in the Commands section above (although this is not recommended as it is a lengthy process). 
+If the commands are run, a file containing the results will be generated `results.csv` and a table with summarized results will
+be written to `results.md`.
 
 ### DTW vs CNN
 
@@ -266,8 +264,8 @@ stronger DTW baseline that actually uses training reads could change the ranking
 ```
 Part 1 - sequence to expected current, and the GUI
 sequence_to_current.py  core mapping: load table, clean sequence, sequence to levels, rescale, CLI
-spline.py               spline through levels
-plotting.py             plot themes and drawing (including the click-to-compare overlays)
+spline.py               fits spline through levels
+plotting.py             plot themes and drawing 
 gui_ctk.py              CustomTkinter GUI
 
 Part 2a - synthetic data generation
