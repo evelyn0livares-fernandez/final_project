@@ -85,14 +85,15 @@ python plot_training.py --data data/bc30.csv --pool max --blocks 4 --out trainin
 python plot_training.py --data data/bc30.csv --pool flatten --blocks 3 --out training_flatten.png
 
 python data_generator.py ... --similar 2              # classes differ by only 2 bases
-python sweep.py                                # all conditions x seeds 0 1 2 -> results.csv, results.md
-python sweep.py --quick --methods dtw          # 1-minute smoke test (no PyTorch needed)
-python sweep.py --conditions barcode30 barcode30_flatten   # max-pooling CNN vs the plain flatten CNN on barcodes
-python sweep.py --conditions barcode30 --length-sweep 30 60 90 120   # vary the read length (30 = no flanks)
+python sweep.py --seeds 0 1 2 3 4                # all conditions x 5 seeds -> results.csv, results.md
+python sweep.py --quick --methods dtw            # 1-minute smoke test (no PyTorch needed)
+python sweep.py --conditions barcode30 barcode30_flatten --seeds 0 1 2 3 4   # max-pooling CNN vs the plain flatten CNN on barcodes
+python sweep.py --reads-sweep 100 500 1000 --seeds 0 1 2 3 4                 # also run barcode30 at other dataset sizes (200 reads per class is the default)
+python sweep.py --conditions barcode30 --length-sweep 30 60 90 120 --seeds 0 1 2 3 4   # vary the read length (30 = no flanks)
 ```
 
-The full sweeps take a long time (the experiments in the Results section took about an hour), so
-the results below are included in this README.
+The full sweeps take a while (the experiments in the Results section took >30min), so
+the results are included below in this README.
 
 Datasets are plain text: `--out data/bc30.csv` creates `data/bc30.csv` (one row per read: read number, class
 label, train/val/test split, split order, raw read length, barcode start, then the 256-point signal `x0` to
@@ -110,8 +111,7 @@ a barcode length of 30 nucleotides `barcode30`) at several read lengths. For a b
 keeps its size and only the random flanks
 grow (a 30-base read represents the barcode alone, so it has no flanks). For `--length-condition plain` the whole
 sequence is the class and gets longer. Every read is still resampled to 256 points, so a longer read means fewer
-points per base, which is a confounding variable; `--keep-resolution` scales the 256 points with the length instead
-(rows are tagged `-fullres`). The 60-base row repeats the main `barcode30` condition with the same seeds.
+points per base, which is a confounding variable. The 60-base row repeats the main `barcode30` condition with the same seeds.
 
 ### Classifiers
 
@@ -130,35 +130,38 @@ validation weights. The test split is used once, at the end.
 
 ## Results (simulated data)
 
+In the following sub sections, the results are presented in table and graph format. 
+Each row in the following tables is the mean ± standard deviation of test accuracy over 5 seeds (a seed changes the class
+sequences, the simulated reads, the split and the network's start).
+
+The commands to replicate the results are in the Commands section above (although not recommended as it is a lengthy process). 
+Full per-run results are written to `results.csv` and the table to `results.md`.
+
 ### DTW vs CNN
 
-Each row in the table is the mean ± standard deviation of test accuracy over 5 seeds (a seed changes the class
-sequences, the simulated reads, the split and the network's start). Settings: 5 classes, 60-base
-sequences (plain) or a 60-base read (barcode), 200 reads per class, 30 epochs maximum. If a model
-were to randomly guess classes, it would achieve a 20% accuracy on average.
-The commands are in the Commands section above. Full per-run results are written to `results.csv`
-and the table to `results.md`.
+*Investigated Question: How does a deep learning network (CNN) perform relative to a baseline algorithm (DTW) on simulated data?*
 
-The CNN uses 4 convolution blocks and a global max pooling head for the barcode task, and 3 blocks
-with a flatten head for plain sequences. On the barcode task, the plain-sequence CNN (3 blocks, flatten)
-averages about 62%.
+ Settings: 5 classes, 60-base
+sequences (plain) or a 60-base read (barcode), 200 reads per class, 30 epochs maximum. (For reference, if a model
+were to randomly guess classes, it would achieve a 20% accuracy on average.)
+
 
 | Condition | DTW | 1D CNN |
 |---|---|---|
 | Plain, random sequences | 98.9 ± 0.8 % | 98.4 ± 1.1 % |
 | Barcode, 30 bases | 71.5 ± 14.4 % | 87.1 ± 4.4 % |
 
-*On plain random sequences both methods reach 98%. On barcodes hidden in random flanks, the CNN is
-better for a 30-base barcode in a 60-base read, but DTW is competitive with longer flanks or with very little
-training data (see the sections below).*
+The 1D CNN uses 4 convolution blocks and a global max pooling head for the barcode task, and 3 blocks
+with a flatten head for plain sequences. The decision to modify the CNN architecture for barcode classification is explained in *CNN Architecture comparison*.
+
+On plain random sequences both methods reach 98%. On barcodes hidden in random flanks, the CNN is
+better for a 30-base barcode in a 60-base read.
 
 ![DTW vs CNN](figures/dtw_vs_cnn.png)
-
-Each point represents one run and there are 5 runs per condition. The dash represents the average
-test accuracy. All sequences analyzed for this plot contain 60 bases. For the barcode datasets, the barcode
-length remains constant at 30 nucleotides.
-
+ 
 ### CNN architecture comparison
+
+*Investigated Question: Why use a global max pooling layer instead of a flatten layer for the barcode classification task?*
 
 | CNN on barcode reads (30 nt barcode, 60-base read) | Test accuracy |
 |---|---|
@@ -166,13 +169,16 @@ length remains constant at 30 nucleotides.
 | 4 conv layers + global max pooling layer | 87.1 ± 4.4 % |
 
 On barcode reads, the 4-layer CNN with global max pooling beats the 3-layer flatten CNN by about 25 points.
-Part of the gain may come from the extra layer rather than the pooling alone (see Limitations).
+Part of the gain may come from the extra layer rather than the pooling alone.
 
 ![CNN architecture comparison](figures/cnn_pooling_vs_flatten.png)
 
 ### Dataset size
 
-Barcode reads (30 nt barcode, 60-base read); each dataset has 5 classes, so the total is 5 times the reads per class.
+*Investigated Question: How does dataset size affect the performance of DTW and CNN on barcode reads?*
+
+Barcode reads are 60 total bases in length with a 30 nt barcode randomly inserted in the sequence. 
+Each dataset has 5 classes, so the total (shown in parentheses in the table and graph below) is 5 times the reads per class.
 
 | Reads per class (total reads) | 100 (500) | 200 (1,000) | 500 (2,500) | 1000 (5,000) |
 |---|---|---|---|---|
@@ -189,6 +195,8 @@ Read length is varied from 30 to 120 bases. Each cell is the mean ± sd of the t
 
 ### Sequences without barcodes
 
+*Question Investigated: How does classification performance change if we increase the number of bases (for sequences without barcodes)?*
+
 | Read length | 30 bases | 60 bases | 90 bases | 120 bases |
 |---|---|---|---|---|
 | DTW | 89.7 ± 5.8 % | 98.9 ± 0.8 % | 100.0 ± 0.0 % | 100.0 ± 0.0 % |
@@ -200,31 +208,26 @@ Both methods achieve high accuracy across all read lengths. DTW is noticeably we
 
 ### Sequences with a 30 nt barcode
 
+*Investigated Question: How does classification performance change if we increase the number of bases in a DNA sequence containing
+a barcode with fixed length (30 nt)?*
+
 The 30 nt barcode sits at a random position inside a read of 30 to 120 bases, with random flanks making up the rest.
-At 30 bases the read is just the barcode. Every read is resampled to 256 points; "full resolution" keeps the number of
-points per base fixed instead (128, 256, 384 and 512 points).
+At 30 bases the read is just the barcode. 
 
 | Barcode in a read of | 30 bases | 60 bases | 90 bases | 120 bases |
 |---|---|---|---|---|
 | DTW, 256 points | 64.5 ± 16.4 % | 71.5 ± 14.4 % | 68.0 ± 12.8 % | 61.6 ± 6.3 % |
 | 1D CNN, 256 points | 98.9 ± 1.2 % | 87.1 ± 4.4 % | 67.1 ± 7.5 % | 49.6 ± 10.3 % |
-| DTW, full resolution | 72.4 ± 13.5 % | 71.5 ± 14.4 % | 69.2 ± 12.2 % | 72.8 ± 8.0 % |
-| 1D CNN, full resolution | 99.5 ± 0.9 % | 87.1 ± 4.4 % | 70.9 ± 8.8 % | 61.2 ± 9.4 % |
 
-The CNN's accuracy falls as the flanks grow, likely because the barcode is a smaller part of the read, while on plain sequences it
+The CNN's accuracy falls as the flanks grow, while on plain sequences it
 stays at about 98%.
 
 ![CNN: plain vs barcode, by read length](figures/cnn_read_length_titration.png)
 
-Full resolution helps the CNN at longer lengths but does not remove the drop.
-
-![CNN barcode read length titration: resampled vs full resolution](figures/cnn_resolution_with_barcodes.png)
-
 Takeaways:
 
 - **The model struggles with classifying barcodes hidden within longer sequences.** With no flanks (30-base reads) the CNN reaches
-  99%; at 120 bases it falls to about 50%. Keeping the number of points per base fixed helps only
-  partly (about 61% at 120 bases), so the 256-point resampling is not the whole explanation.
+  99%; at 120 bases it falls to about 50%. 
   DTW stays around 60 to 73% at every length.
 - **Plain sequences do not get harder to classify with increasing length.** Both methods stay at 98 to 100% from 60 bases on; DTW is lower only at 30 bases (89.7%).
 - **Results vary a lot between seeds** so a single run can be slightly misleading.
