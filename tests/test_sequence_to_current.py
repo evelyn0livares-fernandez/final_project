@@ -8,7 +8,7 @@ import matplotlib
 matplotlib.use("Agg")                      # headless backend for tests
 from matplotlib.figure import Figure
 
-import nanodesign as nd
+import sequence_to_current as nd
 from plotting import plot_trace
 
 K = 3
@@ -117,6 +117,32 @@ class TestGcContent(unittest.TestCase):
     def test_empty_is_none(self):
         self.assertIsNone(nd.gc_content(""))
         self.assertIsNone(nd.gc_content("  "))
+
+
+class TestSubstituteBase(unittest.TestCase):
+    def test_replaces_one_base(self):
+        self.assertEqual(nd.substitute_base("ACGT", 0, "T"), "TCGT")
+        self.assertEqual(nd.substitute_base("ACGT", 3, "a"), "ACGA")
+
+    def test_only_that_k_mer_window_levels_change(self):
+        model = tiny_model()
+        k = len(next(iter(model)))
+        seq = "ACGTACGTACGTACGT"
+        edited = nd.substitute_base(seq, 8, "C")
+        before = [m for m, _ in nd.seq_to_levels(seq, model, k)]
+        after = [m for m, _ in nd.seq_to_levels(edited, model, k)]
+        changed = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
+        self.assertTrue(all(8 - k + 1 <= i <= 8 for i in changed))
+
+    def test_bad_arguments(self):
+        for pos, base in ((4, "A"), (-1, "A"), (0, "N"), (0, "AC")):
+            with self.assertRaises(ValueError):
+                nd.substitute_base("ACGT", pos, base)
+
+    def test_round_trip_through_three_to_five(self):
+        seq = "AACCGGTT"
+        typed = nd.orient_sequence(seq, nd.DIRECTIONS[1])
+        self.assertEqual(nd.orient_sequence(typed, nd.DIRECTIONS[1]), seq)
 
 
 if __name__ == "__main__":

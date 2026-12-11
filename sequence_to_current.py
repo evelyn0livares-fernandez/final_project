@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-nanodesign.py - simple DNA sequence -> expected nanopore current levels,
+sequence_to_current.py - simple DNA sequence -> expected nanopore current levels,
 plus a basic scorer and hill-climbing designer. Pure Python, no dependencies.
 
 Usage:
-  python nanodesign.py MODEL.txt SEQUENCE            # show levels + score
-  python nanodesign.py MODEL.txt --design 80         # design an 80-nt sequence
-  python nanodesign.py --demo --design 60            # use a synthetic model (testing only)
+  python sequence_to_current.py MODEL.txt SEQUENCE            # show levels + score
+  python sequence_to_current.py MODEL.txt --design 80         # design an 80-nt sequence
+  python sequence_to_current.py --demo --design 60            # use a synthetic model (testing only)
 
 MODEL.txt: whitespace/comma/tab separated table with a header row containing a
 k-mer column and a mean-level column (and optionally a stdv column). Header
@@ -22,58 +22,21 @@ import sys
 
 BASES = "ACGT"
 
-
-# ---------- model loading ----------
-def load_npz_model(path):
-    """Load an Uncalled4-style .npz pore model. Requires numpy.
-    Array names are guessed from keys; if the k-mer array is absent or integer-coded,
-    k-mers are assumed to be base-4 coded in ACGT order (A=0,C=1,G=2,T=3, first base
-    most significant). VERIFY this against a few known k-mers before trusting results."""
-    import numpy as np
-    z = np.load(path, allow_pickle=True)
-    keys = list(z.files)
-
-    def pick(names):
-        for key in keys:
-            if any(n in key.lower() for n in names):
-                return z[key]
-        return None
-
-    kmers = pick(["kmer"])
-    means = pick(["mean", "current", "level"])
-    sds = pick(["stdv", "std", "sd"])
-    if means is None:
-        info = {key: (z[key].shape, str(z[key].dtype)) for key in keys}
-        raise ValueError(f"could not find a mean/current array in npz. Contents: {info}")
-    means = np.asarray(means, dtype=float).ravel()
-    sds = np.asarray(sds, dtype=float).ravel() if sds is not None else np.ones_like(means)
-    n = len(means)
-    k = round(math.log(n, 4))
-    if 4 ** k != n:
-        raise ValueError(f"mean array has {n} entries, not a power of 4; npz keys: {keys}")
-
-    def decode(i):
-        return "".join(BASES[(int(i) // 4 ** (k - 1 - j)) % 4] for j in range(k))
-
-    if kmers is None:
-        names = [decode(i) for i in range(n)]
-        print("warning: no k-mer array in npz; assuming ACGT-ordered indices", file=sys.stderr)
-    else:
-        kmers = np.asarray(kmers).ravel()
-        if kmers.dtype.kind in "iu":
-            names = [decode(i) for i in kmers]
-            print("warning: integer-coded k-mers decoded as base-4 ACGT", file=sys.stderr)
-        else:
-            names = [str(x).upper().replace("U", "T") for x in kmers]
-    return {nm: (float(m), float(s)) for nm, m, s in zip(names, means, sds)}, k
-
-
 def load_model(path, default_sd=0.25):
     """Return (model, k) where model[kmer] = (mean, stdv).
     If the file has no stdv column, default_sd (in the model's level units) is used
-    for every k-mer; this is an assumed noise level, not a measured one."""
-    if path.lower().endswith(".npz"):
-        return load_npz_model(path)
+    for every k-mer; this is an assumed noise level, not a measured one.
+
+    Args:
+        path: Path to the k-mer table (.txt/.csv/.tsv with or without a header).
+        default_sd: Noise sd used for every k-mer when the file has no stdv column.
+
+    Returns:
+        (model, k): model maps each k-mer string to (mean, stdv); k is the k-mer length.
+
+    Raises:
+        ValueError: if the file is empty or its columns cannot be identified.
+    """
     rows = []
     with open(path) as fh:
         for line in fh:
@@ -118,7 +81,15 @@ def load_model(path, default_sd=0.25):
 
 
 def synthetic_model(k=9, seed=0):
-    """Random stand-in model so the code can be tested. NOT real physics."""
+    """Random stand-in model so the code can be tested. NOT real physics.
+
+    Args:
+        k: k-mer length.
+        seed: Seed for the random generator.
+
+    Returns:
+        (model, k) in the same format as load_model.
+    """
     rng = random.Random(seed)
     return {"".join(p): (rng.gauss(0, 1), rng.uniform(0.1, 0.3))
             for p in itertools.product(BASES, repeat=k)}, k
@@ -128,7 +99,18 @@ def synthetic_model(k=9, seed=0):
 def rescale_model(model):
     """Min-max rescale all level means to the range 0-1 (for display).
     Stdvs are divided by the same span so noise stays proportionally correct.
-    Returns (new_model, lo, span) where original = new * span + lo."""
+    Returns (new_model, lo, span) where original = new * span + lo.
+
+    Args:
+        model: Dict mapping k-mer to (mean, stdv).
+
+    Returns:
+        (new_model, lo, span): the rescaled model, the original minimum level and the
+        original range.
+
+    Raises:
+        ValueError: if all levels are identical.
+    """
     means = [mean for mean, _ in model.values()]
     lo, span = min(means), max(means) - min(means)
     if span == 0:
@@ -139,7 +121,19 @@ def rescale_model(model):
 
 def clean_sequence(text, k=9):
     """Normalize user text into a DNA string, or raise ValueError with a clear message.
-    Ignores FASTA header lines (starting with '>') and whitespace; U is read as T."""
+    Ignores FASTA header lines (starting with '>') and whitespace; U is read as T.
+
+    Args:
+        text: Raw text typed or pasted by the user (may contain FASTA headers, spaces,
+            newlines).
+        k: Minimum number of bases required (the k-mer length).
+
+    Returns:
+        The cleaned, upper-case DNA string made of A, C, G and T.
+
+    Raises:
+        ValueError: for characters other than A/C/G/T/U, or a sequence shorter than k.
+    """
     lines = [ln for ln in text.splitlines() if not ln.startswith(">")]
     cleaned = "".join("".join(lines).split()).upper().replace("U", "T")
     bad = sorted(set(cleaned) - set(BASES))
@@ -155,18 +149,58 @@ DIRECTIONS = ("5'-3'", "3'-5'")
 
 def gc_content(seq):
     """Fraction of G and C among the A/C/G/T(U) letters in seq (case and other characters
-    ignored). Returns None when there are no such letters."""
+    ignored). Returns None when there are no such letters.
+
+    Args:
+        seq: DNA string; case and non-ACGTU characters are ignored.
+
+    Returns:
+        Fraction of G and C (0 to 1), or None if seq has no A/C/G/T/U letters.
+    """
     bases = [c for c in seq.upper() if c in "ACGTU"]
     if not bases:
         return None
     return sum(c in "GC" for c in bases) / len(bases)
 
 
+def substitute_base(seq, pos, base):
+    """Return `seq` with the base at index `pos` replaced by `base` (A, C, G or T).
+
+    Args:
+        seq: DNA string.
+        pos: 0-based index of the base to replace.
+        base: Replacement base: A, C, G or T.
+
+    Returns:
+        A new string identical to seq except at index pos.
+
+    Raises:
+        ValueError: if base is not A/C/G/T or pos is outside the sequence.
+    """
+    base = str(base).upper()
+    if base not in BASES or len(base) != 1:
+        raise ValueError(f"base must be one of {', '.join(BASES)}")
+    if not 0 <= pos < len(seq):
+        raise ValueError(f"position {pos} is outside the sequence (length {len(seq)})")
+    return seq[:pos] + base + seq[pos + 1:]
+
+
 def orient_sequence(seq, direction=DIRECTIONS[0]):
     """Return `seq` in 5'->3' order, given the direction it was written in.
 
     A sequence typed 3'-5' is reversed (not complemented), because the k-mer model
-    expects bases in 5'->3' order. Raises ValueError for an unknown direction."""
+    expects bases in 5'->3' order. Raises ValueError for an unknown direction.
+
+    Args:
+        seq: DNA string as typed by the user.
+        direction: The direction seq is written in; one of DIRECTIONS (5'-3' or 3'-5').
+
+    Returns:
+        seq in 5'->3' order (unchanged for 5'-3', reversed for 3'-5').
+
+    Raises:
+        ValueError: if direction is not one of DIRECTIONS.
+    """
     if direction not in DIRECTIONS:
         raise ValueError(f"direction must be one of {DIRECTIONS}")
     return seq if direction == DIRECTIONS[0] else seq[::-1]
@@ -174,7 +208,21 @@ def orient_sequence(seq, direction=DIRECTIONS[0]):
 
 def seq_to_levels(seq, model, k, noise=None):
     """Sliding window: one (mean, stdv) per k-mer; len(seq)-k+1 levels.
-    If noise is given it replaces every k-mer's stdv (use for models without stdv)."""
+    If noise is given it replaces every k-mer's stdv (use for models without stdv).
+
+    Args:
+        seq: DNA string, at least k bases long.
+        model: Dict mapping k-mer to (mean, stdv).
+        k: k-mer length.
+        noise: Optional stdv that replaces every k-mer's stdv.
+
+    Returns:
+        List of (mean, stdv) tuples, one per k-mer window, in sequence order (len(seq) - k +
+        1 of them).
+
+    Raises:
+        ValueError: if seq is shorter than k.
+    """
     seq = seq.upper().replace("U", "T")
     if len(seq) < k:
         raise ValueError(f"sequence shorter than k={k}")
@@ -184,33 +232,57 @@ def seq_to_levels(seq, model, k, noise=None):
     return levels
 
 
-# # ---------- scoring ----------
-# def score(seq, model, k, cap=3.0, weak_z=1.0, noise=None):
-#     """
-#     Judge how easily consecutive levels can be told apart.
-#     step z = |difference in means| / sqrt(sd1^2 + sd2^2)
-#     Returns dict: score (mean of capped z, higher is better),
-#     weak_frac (fraction of steps with z < weak_z), min_z, n_levels.
-#     """
-#     lv = seq_to_levels(seq, model, k, noise)
-#     zs = []
-#     for (m1, s1), (m2, s2) in zip(lv, lv[1:]):
-#         denom = math.sqrt(s1 * s1 + s2 * s2) or 1e-9
-#         zs.append(abs(m2 - m1) / denom)
-#     if not zs:
-#         return {"score": 0.0, "weak_frac": 1.0, "min_z": 0.0, "n_levels": len(lv)}
-#     return {
-#         "score": sum(min(z, cap) for z in zs) / len(zs),
-#         "weak_frac": sum(z < weak_z for z in zs) / len(zs),
-#         "min_z": min(zs),
-#         "n_levels": len(lv),
-#     }
+def score(seq, model, k, cap=3.0, weak_z=1.0, noise=None):
+    """Judge how easily consecutive levels can be told apart.
+    step z = |difference in means| / sqrt(sd1^2 + sd2^2)
+    Returns dict: score (mean of capped z, higher is better),
+    weak_frac (fraction of steps with z < weak_z), min_z, n_levels.
+
+    Args:
+        seq: DNA string.
+        model: Dict mapping k-mer to (mean, stdv).
+        k: k-mer length.
+        cap: Largest z value counted when averaging (stops a few huge steps dominating).
+        weak_z: Steps with z below this count as hard to distinguish.
+        noise: Optional stdv that replaces every k-mer's stdv.
+
+    Returns:
+        Dict with score (higher is better), weak_frac, min_z and n_levels.
+    """
+    lv = seq_to_levels(seq, model, k, noise)
+    zs = []
+    for (m1, s1), (m2, s2) in zip(lv, lv[1:]):
+        denom = math.sqrt(s1 * s1 + s2 * s2) or 1e-9
+        zs.append(abs(m2 - m1) / denom)
+    if not zs:
+        return {"score": 0.0, "weak_frac": 1.0, "min_z": 0.0, "n_levels": len(lv)}
+    return {
+        "score": sum(min(z, cap) for z in zs) / len(zs),
+        "weak_frac": sum(z < weak_z for z in zs) / len(zs),
+        "min_z": min(zs),
+        "n_levels": len(lv),
+    }
 
 
-# ---------- design ----------
 def design(length, model, k, iters=20000, seed=None, fixed_prefix="", fixed_suffix=""):
     """Hill-climb with point mutations to maximize score()['score'].
-    Optional fixed flanks (e.g. adapters) are kept constant."""
+    Optional fixed flanks (e.g. adapters) are kept constant.
+
+    Args:
+        length: Total number of bases wanted.
+        model: Dict mapping k-mer to (mean, stdv).
+        k: k-mer length.
+        iters: Number of random point mutations to try.
+        seed: Seed for reproducible designs (None = different each time).
+        fixed_prefix: Bases always kept at the 5' end (for example an adapter).
+        fixed_suffix: Bases always kept at the 3' end.
+
+    Returns:
+        The best DNA string found (fixed flanks included).
+
+    Raises:
+        ValueError: if length leaves no free bases between the fixed flanks.
+    """
     rng = random.Random(seed)
     free = length - len(fixed_prefix) - len(fixed_suffix)
     if free <= 0:
@@ -231,6 +303,11 @@ def design(length, model, k, iters=20000, seed=None, fixed_prefix="", fixed_suff
 
 
 def main():
+    """
+    Returns:
+        None. Reads command-line options, prints the levels and score (or a designed
+        sequence).
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("model", nargs="?", help="k-mer model table")
     ap.add_argument("sequence", nargs="?", help="DNA sequence to evaluate")

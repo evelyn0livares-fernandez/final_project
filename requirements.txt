@@ -1,0 +1,5 @@
+matplotlib
+numpy
+scipy                # used by spline.py
+customtkinter        # used by gui_ctk.py
+torch               # used by cnn_models.py + train.py

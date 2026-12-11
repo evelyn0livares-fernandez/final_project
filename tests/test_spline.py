@@ -84,5 +84,22 @@ class TestCurve(unittest.TestCase):
             spline.build_spline([1.0])
 
 
+class TestLevelAt(unittest.TestCase):
+    SLOTS = [0, 1, 2, 3]
+
+    def test_click_inside_a_plateau(self):
+        self.assertEqual(spline.level_at(0.2, 0.0, self.SLOTS), 0)
+        self.assertEqual(spline.level_at(2.9, 0.0, self.SLOTS), 2)
+
+    def test_plateaus_move_with_the_shift(self):
+        self.assertEqual(spline.level_at(1.2, 0.5, self.SLOTS), 0)
+        self.assertEqual(spline.level_at(1.6, 0.5, self.SLOTS), 1)
+
+    def test_outside_or_undrawn_slot_is_none(self):
+        self.assertIsNone(spline.level_at(-0.3, 0.0, self.SLOTS))
+        self.assertIsNone(spline.level_at(4.5, 0.0, self.SLOTS))
+        self.assertIsNone(spline.level_at(0.2, 0.0, [1, 2, 3]))
+
+
 if __name__ == "__main__":
     unittest.main()

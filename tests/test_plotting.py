@@ -8,11 +8,11 @@ import matplotlib
 matplotlib.use("Agg")
 from matplotlib.figure import Figure
 
-import nanodesign as nd
+import sequence_to_current as nd
 import plotting
 import spline
 from plotting import draw_placeholder, plot_trace, save_figure
-from test_nanodesign import K, tiny_model
+from tests.test_sequence_to_current import K, tiny_model
 
 
 def make_figure():
@@ -149,6 +149,71 @@ class TestSaveFigure(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaises(ValueError):
                 save_figure(make_figure(), os.path.join(folder, "plot.gif"))
+
+
+class TestSelectedLevel(unittest.TestCase):
+    def ghosts(self, ax):
+        return [p for p in ax.patches if p.get_alpha() == plotting.GHOST_ALPHA]
+
+    def test_selected_level_is_shaded_where_the_plateau_is(self):
+        ax = plot_with(selected=2, shift=0.5, theme="dark")
+        spans = [p for p in ax.patches if p.get_alpha() == 0.22]
+        self.assertEqual(len(spans), 1)
+        self.assertAlmostEqual(spans[0].get_x(), 2.5)
+        self.assertAlmostEqual(spans[0].get_x() + spans[0].get_width(), 3.5)
+
+    def test_three_faded_alternatives_are_laid_over_the_original(self):
+        ax = plot_with(selected=2)
+        self.assertEqual(len(self.ghosts(ax)), 3)
+        colors = {matplotlib.colors.to_hex(p.get_edgecolor()) for p in self.ghosts(ax)}
+        self.assertEqual(len(colors), 3)
+        self.assertEqual(colors, {plotting.BASE_COLORS[b] for b in "ACT"})   # not G, the original base
+
+    def test_original_trace_is_untouched_by_the_overlay(self):
+        plain, with_ghosts = plot_with(), plot_with(selected=2)
+        np.testing.assert_allclose(plain.patches[0].get_data().values,
+                                   with_ghosts.patches[0].get_data().values)
+        self.assertEqual(plain.patches[0].get_alpha(), with_ghosts.patches[0].get_alpha())
+
+    def test_ghosts_cover_only_levels_the_base_change_alters(self):
+        ax = plot_with(selected=4)
+        k_levels = 10 - K + 1
+        for ghost in self.ghosts(ax):
+            self.assertLessEqual(len(ghost.get_data().values), K + 2)   # changed levels + 1 each side
+            self.assertLessEqual(len(ghost.get_data().values), k_levels)
+
+    def test_overlay_joins_the_original_one_level_before_and_after(self):
+        ax = plot_with(selected=4, choice="C")
+        original = plot_with().patches[0].get_data().values
+        ghost = [p for p in ax.patches if p.get_alpha() == plotting.CHOSEN_ALPHA][0]
+        values, edges = ghost.get_data().values, ghost.get_data().edges
+        first = int(round(edges[0]))
+        self.assertAlmostEqual(values[0], original[first])       # starts on the original line
+        self.assertAlmostEqual(values[-1], original[first + len(values) - 1])   # and ends on it
+
+    def test_overlay_is_drawn_above_the_original_trace(self):
+        ax = plot_with(selected=4, choice="C")
+        original = ax.patches[0]
+        ghost = [p for p in ax.patches if p.get_alpha() == plotting.CHOSEN_ALPHA][0]
+        self.assertGreater(ghost.get_zorder(), original.get_zorder())
+        self.assertIsNone(original.get_alpha())                   # original stays fully opaque
+
+    def test_no_selection_no_ghosts(self):
+        ax = plot_with()
+        self.assertFalse(self.ghosts(ax))
+        self.assertFalse([p for p in ax.patches if p.get_alpha() == 0.22])
+
+    def test_choice_shows_only_that_base_nearly_solid(self):
+        ax = plot_with(selected=2, choice="C")
+        self.assertFalse(self.ghosts(ax))
+        strong = [p for p in ax.patches if p.get_alpha() == plotting.CHOSEN_ALPHA
+                  and matplotlib.colors.to_hex(p.get_edgecolor()) == plotting.BASE_COLORS["C"]]
+        self.assertEqual(len(strong), 1)
+
+    def test_choice_of_the_original_base_draws_nothing_extra(self):
+        ax = plot_with(selected=2, choice="G")      # "ACGT..." has G at index 2
+        self.assertFalse(self.ghosts(ax))
+        self.assertEqual(len(ax.patches), len(plot_with().patches) + 1)   # just the shading
 
 
 if __name__ == "__main__":
